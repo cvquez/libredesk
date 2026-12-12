@@ -209,6 +209,14 @@
               >
                 {{ deliveryStatusLabel }}
               </span>
+              <Tooltip v-if="isPrivateCommentReply(message)">
+                <TooltipTrigger>
+                  <MessageCircleReply :size="12" class="text-muted-foreground" />
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>{{ t('conversation.metaComment.sentPrivately') }}</p>
+                </TooltipContent>
+              </Tooltip>
               <Tooltip v-if="message.meta?.continuity_emailed">
                 <TooltipTrigger>
                   <Mail :size="12" class="text-muted-foreground" />
@@ -302,6 +310,7 @@ import { useI18n } from 'vue-i18n'
 import {
   Lock,
   Mail,
+  MessageCircleReply,
   RotateCcw,
   Check,
   CheckCheck,
@@ -341,6 +350,7 @@ import MessageScheduleBar from '../messaging/MessageScheduleBar.vue'
 import MessageReactions from '../messaging/MessageReactions.vue'
 import InteractiveOptions from '../messaging/InteractiveOptions.vue'
 import { isScheduledMessage } from '../messaging/messaging.js'
+import { isPrivateCommentReply } from '../metaComment.js'
 import api from '@main/api'
 import { containsQuoteMarkers } from '@shared-ui/utils/quotedContent.js'
 import { getMessageDeliveryStatus } from './messageDeliveryStatus.js'

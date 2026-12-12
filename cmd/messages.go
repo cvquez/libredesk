@@ -36,6 +36,10 @@ type messageReq struct {
 
 	// ScheduledAt sends the reply later instead of right away. Not for private notes.
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+
+	// MetaPrivateReply answers a Facebook or Instagram comment with a private message to its
+	// author instead of a public reply. Only in conversations about comments.
+	MetaPrivateReply bool `json:"meta_private_reply,omitempty"`
 }
 
 // handleGetMessages returns messages for a conversation.
@@ -245,6 +249,16 @@ func handleSendMessage(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("conversation.whatsapp.error.interactiveOnlyWhatsApp"), nil, envelope.InputError)
 	}
 
+	// Replies to comments are text: a public reply or the one private message Meta allows.
+	if commentConversation := isMetaCommentConversation(conv.Meta); (req.MetaPrivateReply || commentConversation) && !req.Private && req.SenderType == umodels.UserTypeAgent {
+		if !commentConversation {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("conversation.metaComment.error.notComment"), nil, envelope.InputError)
+		}
+		if len(req.Attachments) > 0 || req.WhatsAppTemplateID > 0 {
+			return r.SendErrorEnvelope(fasthttp.StatusBadRequest, app.i18n.T("conversation.metaComment.error.textOnly"), nil, envelope.InputError)
+		}
+	}
+
 	// Check if user has permission to send messages as contact
 	if req.SenderType == umodels.UserTypeContact {
 		parts := strings.Split(authzModels.PermMessagesWriteAsContact, ":")
@@ -306,6 +320,9 @@ func handleSendMessage(r *fastglue.Request) error {
 	}
 	if req.WhatsAppInteractive != nil && req.WhatsAppTemplateID == 0 {
 		meta["whatsapp_interactive"] = req.WhatsAppInteractive
+	}
+	if req.MetaPrivateReply {
+		meta["meta_private_reply"] = true
 	}
 	var message cmodels.Message
 	if req.ScheduledAt != nil {

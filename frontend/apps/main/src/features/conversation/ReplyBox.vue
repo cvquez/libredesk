@@ -77,6 +77,11 @@
         @escapeKeyDown="isEditorFullscreen = false"
         :hide-close-button="true"
       >
+        <MetaCommentReplyBar
+          v-if="isEditorFullscreen && commentPost && messageType === 'reply'"
+          :post="commentPost"
+          v-model:privately="commentReplyPrivately"
+        />
         <ReplyBoxContent
           v-if="isEditorFullscreen"
           ref="fullscreenContentRef"
@@ -146,6 +151,11 @@
       :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
       v-if="!isCollapsed && !isEditorFullscreen"
     >
+      <MetaCommentReplyBar
+        v-if="commentPost && messageType === 'reply'"
+        :post="commentPost"
+        v-model:privately="commentReplyPrivately"
+      />
       <ReplyBoxContent
         ref="replyBoxContentRef"
         :isFullscreen="false"
@@ -223,6 +233,8 @@ import { useEmitter } from '@main/composables/useEmitter'
 import { useFileUpload } from '@main/composables/useFileUpload'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import ReplyBoxContent from '@/features/conversation/ReplyBoxContent.vue'
+import MetaCommentReplyBar from '@/features/conversation/MetaCommentReplyBar.vue'
+import { metaCommentPost, metaCommentReplyProblem } from '@main/features/conversation/metaComment.js'
 import { UserTypeAgent } from '@/constants/user'
 import { permissions as perms } from '@main/constants/permissions.js'
 
@@ -315,6 +327,12 @@ const messageType = defineModel('messageType', { default: 'reply' })
 const currentConversationUUID = computed(() => conversationStore.current?.uuid || null)
 const { extras: replyExtras, reset: resetReplyExtras } = useReplyExtras()
 watch(currentConversationUUID, () => resetReplyExtras())
+
+// A conversation about comments on a post answers in public by default; the agent can switch to a
+// private message to the author of the latest comment.
+const commentPost = computed(() => metaCommentPost(conversationStore.current))
+const commentReplyPrivately = ref(false)
+watch(currentConversationUUID, () => (commentReplyPrivately.value = false))
 watch(
   currentConversationUUID,
   async (uuid, prevUuid) => {
@@ -549,6 +567,24 @@ const processSend = async (
     }
   }
 
+  const isCommentReply = !isPrivate && !!commentPost.value
+  const privateCommentReply = isCommentReply && commentReplyPrivately.value
+  if (isCommentReply) {
+    const problem = metaCommentReplyProblem({
+      channel: conversationStore.current.inbox_channel,
+      privately: privateCommentReply,
+      text: textContent.value,
+      attachments: mediaFiles.value.length
+    })
+    if (problem && problem !== 'empty') {
+      emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+        variant: 'destructive',
+        description: t('conversation.metaComment.error.' + problem)
+      })
+      return
+    }
+  }
+
   // A time to send later and WhatsApp buttons or a list go with replies only.
   const isWhatsAppConversation = conversationStore.current.inbox_channel === WHATSAPP_CHANNEL
   const scheduledAt = !isPrivate ? replyExtras.scheduledAt : null
@@ -646,6 +682,7 @@ const processSend = async (
     if (parsedBCC.length) meta.bcc = parsedBCC
     if (!isPrivate && sendFrom.value) meta.send_from = sendFrom.value
     if (interactive) meta.whatsapp_interactive = interactive
+    if (privateCommentReply) meta.meta_private_reply = true
 
     const isWhatsAppReply =
       !isPrivate && conversationStore.current.inbox_channel === WHATSAPP_CHANNEL
@@ -684,7 +721,8 @@ const processSend = async (
           echo_id: isPrivate ? '' : tempUUIDs[i],
           send_from: isPrivate ? '' : sendFrom.value,
           ...(scheduledAt ? { scheduled_at: scheduledAt.toISOString() } : {}),
-          ...(interactive && i === 0 ? { whatsapp_interactive: interactive } : {})
+          ...(interactive && i === 0 ? { whatsapp_interactive: interactive } : {}),
+          ...(privateCommentReply ? { meta_private_reply: true } : {})
         })
 
         // A scheduled reply sits at its send time, so the server copy replaces the bubble at once.

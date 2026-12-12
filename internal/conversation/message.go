@@ -24,6 +24,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/image"
 	"github.com/abhinavxd/libredesk/internal/inbox"
 	"github.com/abhinavxd/libredesk/internal/inbox/channel/livechat"
+	metachannel "github.com/abhinavxd/libredesk/internal/inbox/channel/meta"
 	whatsappChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/whatsapp"
 	imodels "github.com/abhinavxd/libredesk/internal/inbox/models"
 	medialib "github.com/abhinavxd/libredesk/internal/media"
@@ -257,13 +258,22 @@ func (m *Manager) sendOutgoingMessage(message models.Message) {
 		outbound.To = []string{chatID}
 	}
 
-	// Messenger and Instagram replies go to the person's page-scoped id.
+	// Messenger and Instagram replies go to the person's page-scoped id. In a conversation about
+	// comments they go under the author's latest comment, or privately to its author.
 	if inb.Channel() == inbox.ChannelMessenger || inb.Channel() == inbox.ChannelInstagram {
-		recipient, err := m.userStore.GetChannelIdentity(message.MessageReceiverID, inb.Channel())
-		if handleError(err, "error fetching "+inb.Channel()+" id for contact") {
+		commentID, replyTo, isComment, err := m.CommentReplyTarget(message.ConversationID)
+		if handleError(err, "error fetching the comment to reply to") {
 			return
 		}
-		outbound.To = []string{recipient}
+		if isComment {
+			outbound.To = []string{metaCommentRecipient(commentID, replyTo, message.Meta)}
+		} else {
+			recipient, err := m.userStore.GetChannelIdentityWithoutPrefix(message.MessageReceiverID, inb.Channel(), metachannel.CommentIdentityPrefix)
+			if handleError(err, "error fetching "+inb.Channel()+" id for contact") {
+				return
+			}
+			outbound.To = []string{recipient}
+		}
 	}
 
 	// API inbox replies carry the contact's identifier in the external system.
@@ -632,6 +642,58 @@ func (m *Manager) GetReopenableConversationForContact(contactID, inboxID, window
 		return 0, "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
 	}
 	return row.ID, row.UUID, nil
+}
+
+// GetCommentConversation returns the conversation about a contact's comments on a post of a
+// Messenger or Instagram inbox, whatever its status, or sql.ErrNoRows.
+func (m *Manager) GetCommentConversation(contactID, inboxID int, postID string) (int, string, error) {
+	var row struct {
+		ID   int    `db:"id"`
+		UUID string `db:"uuid"`
+	}
+	if err := m.q.GetCommentConversation.Get(&row, contactID, inboxID, postID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, "", err
+		}
+		m.lo.Error("error fetching comment conversation", "contact_id", contactID, "inbox_id", inboxID, "error", err)
+		return 0, "", envelope.NewError(envelope.GeneralError, m.i18n.T("globals.messages.somethingWentWrong"), nil)
+	}
+	return row.ID, row.UUID, nil
+}
+
+// CommentReplyTarget returns, for a conversation about comments, the author's latest comment and
+// the comment a public reply goes under. ok is false for any other conversation.
+func (m *Manager) CommentReplyTarget(conversationID int) (commentID, replyTo string, ok bool, err error) {
+	var row struct {
+		CommentID string `db:"comment_id"`
+		ReplyTo   string `db:"reply_to"`
+	}
+	if err := m.q.GetCommentReplyTarget.Get(&row, conversationID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	return row.CommentID, row.ReplyTo, true, nil
+}
+
+// isPrivateCommentReply reports whether an agent chose to answer a comment with a private
+// message instead of a public reply.
+// metaCommentRecipient is where an agent's reply in a conversation about comments goes: a
+// private message to the author of their latest comment, or a public reply under the comment
+// it answers (comments are threaded one level deep).
+func metaCommentRecipient(commentID, replyTo string, messageMeta json.RawMessage) string {
+	if isPrivateCommentReply(messageMeta) {
+		return metachannel.PrivateReplyRecipient(commentID)
+	}
+	return metachannel.CommentRecipient(replyTo)
+}
+
+func isPrivateCommentReply(meta json.RawMessage) bool {
+	var v struct {
+		PrivateReply bool `json:"meta_private_reply"`
+	}
+	return len(meta) > 0 && json.Unmarshal(meta, &v) == nil && v.PrivateReply
 }
 
 func (m *Manager) MarkMessageAsPending(uuid string) error {

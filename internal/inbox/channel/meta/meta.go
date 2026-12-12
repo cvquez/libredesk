@@ -24,7 +24,27 @@ const (
 	// Text limits of the Send API: 2000 characters on Messenger, 1000 bytes on Instagram.
 	maxMessengerText = 2000
 	maxInstagramText = 1000
+	// Comment limits: 8000 characters on Facebook, 2200 on Instagram.
+	maxFacebookComment  = 8000
+	maxInstagramComment = 2200
+
+	// CommentIdentityPrefix marks the id of someone who commented on a post. It is kept apart
+	// from the id their private messages come from, which Meta may give differently.
+	CommentIdentityPrefix = "comment:"
+
+	// Recipients of the replies in a conversation about comments, in OutboundMessage.To[0].
+	commentRecipientPrefix      = "comment:"
+	privateReplyRecipientPrefix = "private_reply:"
 )
+
+// ErrCommentAttachment is returned when a reply to a comment carries files: comments take text.
+var ErrCommentAttachment = errors.New("replies to comments take text only, without attachments")
+
+// CommentRecipient is the recipient of a public reply under a comment.
+func CommentRecipient(commentID string) string { return commentRecipientPrefix + commentID }
+
+// PrivateReplyRecipient is the recipient of a private message to a comment's author.
+func PrivateReplyRecipient(commentID string) string { return privateReplyRecipientPrefix + commentID }
 
 // Config is the inbox config stored in the DB.
 type Config struct {
@@ -41,6 +61,9 @@ type Config struct {
 	// HumanAgentTag sends replies with the HUMAN_AGENT tag, which allows answering up to 7 days
 	// after the customer's last message instead of 24 hours. The app needs Meta's approval.
 	HumanAgentTag bool `json:"human_agent_tag"`
+	// CommentsEnabled turns comments on the page's posts (Messenger inbox) or the Instagram
+	// account's media into conversations, answered with public replies or a private message.
+	CommentsEnabled bool `json:"comments_enabled"`
 
 	// Filled in when the inbox is saved.
 	PageName          string `json:"page_name"`
@@ -74,18 +97,22 @@ type Opts struct {
 	SignedURL func(uuid string) string
 	// AuthStatus is told whether Meta accepted the page token.
 	AuthStatus func(inboxID int, ok bool)
+	// PrivateReplySent is told the id the author of a comment answered privately has in the
+	// page's conversations, so their answer reaches the same contact.
+	PrivateReplySent func(contactID int, channel, recipientID string)
 }
 
 // Inbox is a Messenger or Instagram inbox.
 type Inbox struct {
-	id         int
-	name       string
-	channel    string
-	cfg        Config
-	lo         *logf.Logger
-	client     *Client
-	signedURL  func(string) string
-	authStatus func(int, bool)
+	id               int
+	name             string
+	channel          string
+	cfg              Config
+	lo               *logf.Logger
+	client           *Client
+	signedURL        func(string) string
+	authStatus       func(int, bool)
+	privateReplySent func(int, string, string)
 }
 
 func New(opts Opts) (*Inbox, error) {
@@ -99,14 +126,15 @@ func New(opts Opts) (*Inbox, error) {
 		opts.Client = NewClient("")
 	}
 	return &Inbox{
-		id:         opts.ID,
-		name:       opts.Name,
-		channel:    opts.Channel,
-		cfg:        opts.Config,
-		lo:         opts.Lo,
-		client:     opts.Client,
-		signedURL:  opts.SignedURL,
-		authStatus: opts.AuthStatus,
+		id:               opts.ID,
+		name:             opts.Name,
+		channel:          opts.Channel,
+		cfg:              opts.Config,
+		lo:               opts.Lo,
+		client:           opts.Client,
+		signedURL:        opts.SignedURL,
+		authStatus:       opts.AuthStatus,
+		privateReplySent: opts.PrivateReplySent,
 	}, nil
 }
 
@@ -133,6 +161,12 @@ func (i *Inbox) Send(m models.OutboundMessage) error {
 	recipient := m.To[0]
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
+	if commentID, ok := strings.CutPrefix(recipient, commentRecipientPrefix); ok {
+		return i.replyToComment(ctx, m, commentID)
+	}
+	if commentID, ok := strings.CutPrefix(recipient, privateReplyRecipientPrefix); ok {
+		return i.privateReply(ctx, m, commentID)
+	}
 
 	limit := maxMessengerText
 	if i.channel == ChannelInstagram {
@@ -162,6 +196,60 @@ func (i *Inbox) Send(m models.OutboundMessage) error {
 		i.authStatus(i.id, true)
 	}
 	return nil
+}
+
+// replyToComment publishes the reply under the comment, in one piece: a comment cannot be split.
+func (i *Inbox) replyToComment(ctx context.Context, m models.OutboundMessage, commentID string) error {
+	text, err := i.commentText(m, maxFacebookComment, maxInstagramComment)
+	if err != nil {
+		return err
+	}
+	if _, err := i.client.ReplyToComment(ctx, i.channel, i.cfg.AccessToken, commentID, text); err != nil {
+		return i.sendError("reply to comment", err)
+	}
+	if i.authStatus != nil {
+		i.authStatus(i.id, true)
+	}
+	return nil
+}
+
+// privateReply sends the reply as the one private message Meta allows to a comment's author.
+func (i *Inbox) privateReply(ctx context.Context, m models.OutboundMessage, commentID string) error {
+	text, err := i.commentText(m, maxMessengerText, maxInstagramText)
+	if err != nil {
+		return err
+	}
+	recipientID, err := i.client.PrivateReply(ctx, i.cfg.AccessToken, i.cfg.PageID, commentID, text)
+	if err != nil {
+		return i.sendError("private reply to comment", err)
+	}
+	if i.authStatus != nil {
+		i.authStatus(i.id, true)
+	}
+	if recipientID != "" && i.privateReplySent != nil {
+		i.privateReplySent(m.MessageReceiverID, i.channel, recipientID)
+	}
+	return nil
+}
+
+// commentText is the text of a reply to a comment, which must fit in one message and carry no
+// files. The limits are Facebook's and Instagram's.
+func (i *Inbox) commentText(m models.OutboundMessage, facebookLimit, instagramLimit int) (string, error) {
+	if len(m.Attachments) > 0 {
+		return "", fmt.Errorf("%s inbox %d: %w", i.channel, i.id, ErrCommentAttachment)
+	}
+	text := strings.TrimSpace(outboundText(m))
+	limit := facebookLimit
+	if i.channel == ChannelInstagram {
+		limit = instagramLimit
+	}
+	if text == "" {
+		return "", fmt.Errorf("%s inbox %d: empty reply to a comment", i.channel, i.id)
+	}
+	if utf8.RuneCountInString(text) > limit {
+		return "", fmt.Errorf("%s inbox %d: a reply to a comment can have at most %d characters", i.channel, i.id, limit)
+	}
+	return text, nil
 }
 
 func (i *Inbox) sendError(what string, err error) error {

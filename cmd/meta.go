@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -66,6 +68,16 @@ func initMetaInbox(app *App, rec imodels.Inbox) (inbox.Inbox, error) {
 	if app != nil {
 		opts.SignedURL = app.media.GetSignedURL
 		opts.AuthStatus = makeInboxAuthStatusHook(app)
+		// The author of a comment answered privately writes back from their id in the page's
+		// conversations: link it to the same contact.
+		opts.PrivateReplySent = func(contactID int, channel, recipientID string) {
+			if contactID == 0 {
+				return
+			}
+			if _, err := app.user.LinkChannelIdentity(contactID, channel, recipientID); err != nil {
+				app.lo.Error("error linking the id of a comment's author after a private reply", "contact_id", contactID, "channel", channel, "error", err)
+			}
+		}
 	}
 	inb, err := metaChannel.New(opts)
 	if err != nil {
@@ -195,6 +207,11 @@ func processMetaDelivery(ctx context.Context, app *App, channel string, inboxID 
 				return fmt.Errorf("inbox %d: %w", target.ID, err)
 			}
 		}
+		for _, c := range entry.Comments(channel) {
+			if err := processMetaComment(ctx, app, target, targetCfg, c); err != nil {
+				return fmt.Errorf("inbox %d: %w", target.ID, err)
+			}
+		}
 	}
 	return nil
 }
@@ -313,6 +330,143 @@ func processMetaEvent(ctx context.Context, app *App, rec imodels.Inbox, cfg meta
 		return fmt.Errorf("processing %s message: %w", channel, err)
 	}
 	return nil
+}
+
+// processMetaComment stores a new comment on a post of the page or the Instagram account in the
+// conversation about that person's comments on that post. The inbox's own comments are ignored.
+func processMetaComment(ctx context.Context, app *App, rec imodels.Inbox, cfg metaChannel.Config, c metaChannel.Comment) error {
+	if !cfg.CommentsEnabled {
+		return nil
+	}
+	channel := rec.Channel
+	if c.AuthorID == "" {
+		app.lo.Warn("skipping a meta comment without its author; check the app's permission to read user content", "inbox_id", rec.ID, "channel", channel)
+		return nil
+	}
+	if c.AuthorID == cfg.PageID || c.AuthorID == cfg.InstagramID {
+		return nil
+	}
+	sourceID := channel + ":comment:" + c.ID
+	identity := metaChannel.CommentIdentityPrefix + c.AuthorID
+
+	defer metaLocks.lock(channel + ":" + strconv.Itoa(rec.ID) + ":" + identity)()
+	if exists, err := app.conversation.MessageExists(sourceID); err != nil {
+		return fmt.Errorf("checking duplicate: %w", err)
+	} else if exists {
+		return nil
+	}
+	if !rec.Enabled {
+		return nil
+	}
+
+	first, last := metaDefaultContactName, ""
+	if name := strings.TrimSpace(c.AuthorName); name != "" {
+		first, last, _ = strings.Cut(name, " ")
+	}
+	contactID, err := app.user.UpsertContactByChannelIdentity(channel, identity, &umodels.User{Type: umodels.UserTypeContact, FirstName: first, LastName: last})
+	if err != nil {
+		return fmt.Errorf("resolving contact: %w", err)
+	}
+	contact, err := app.user.GetContactOrVisitor(contactID, "")
+	if err != nil {
+		return fmt.Errorf("checking contact: %w", err)
+	}
+	if !contact.Enabled {
+		return nil
+	}
+	if first != metaDefaultContactName {
+		if err := app.user.UpdateContactNameIfDefault(contactID, first, last, metaDefaultContactName); err != nil {
+			app.lo.Error("error updating meta contact name", "user_id", contactID, "error", err)
+		}
+	}
+
+	var atts []metaChannel.Attachment
+	if c.PhotoURL != "" {
+		a := metaChannel.Attachment{Type: "image"}
+		a.Payload.URL = c.PhotoURL
+		atts = append(atts, a)
+	}
+	attachments, extra := fetchMetaAttachments(ctx, app, atts)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	content := strings.TrimSpace(strings.Join(append([]string{c.Text}, extra...), "\n"))
+	preview := content
+	if preview == "" && len(attachments) > 0 {
+		preview = attachments[0].Name
+	}
+
+	isNew := false
+	convID, convUUID, err := app.conversation.GetCommentConversation(contactID, rec.ID, c.PostID)
+	if errors.Is(err, sql.ErrNoRows) {
+		post := metaCommentPost(ctx, app, channel, cfg, c)
+		meta := map[string]any{"meta_comment": map[string]string{"post_id": c.PostID, "post_url": post.URL, "post_text": post.Text}}
+		convID, convUUID, err = app.conversation.CreateConversation(contactID, rec.ID, preview, time.Now(), metaCommentSubject(post), false, meta, nil, 0, 0)
+		if err != nil {
+			return fmt.Errorf("creating conversation: %w", err)
+		}
+		isNew = true
+	} else if err != nil {
+		return fmt.Errorf("looking up conversation: %w", err)
+	}
+	msgMeta, err := json.Marshal(map[string]string{"meta_comment_id": c.ID, "meta_reply_to": c.ReplyTo})
+	if err != nil {
+		return err
+	}
+	msg := cmodels.Message{
+		Channel:          channel,
+		ConversationID:   convID,
+		ConversationUUID: convUUID,
+		SenderID:         contactID,
+		SenderType:       cmodels.SenderTypeContact,
+		Type:             cmodels.MessageIncoming,
+		Status:           cmodels.MessageStatusReceived,
+		InboxID:          rec.ID,
+		Content:          content,
+		ContentType:      cmodels.ContentTypeText,
+		SourceID:         null.StringFrom(sourceID),
+		Attachments:      attachments,
+		Meta:             msgMeta,
+	}
+	if err := storeMetaMessage(app, msg, isNew); err != nil {
+		return fmt.Errorf("processing %s comment: %w", channel, err)
+	}
+	return nil
+}
+
+// metaCommentPost is the post a comment is on: its link and text, asked to Meta when the event
+// does not carry them. Without them the conversation still works, it just shows less.
+func metaCommentPost(ctx context.Context, app *App, channel string, cfg metaChannel.Config, c metaChannel.Comment) metaChannel.Post {
+	post := metaChannel.Post{URL: c.PostURL}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	fetched, err := newMetaClient().Post(pctx, channel, cfg.AccessToken, c.PostID)
+	if err != nil {
+		app.lo.Warn("could not fetch the post of a meta comment", "channel", channel, "post_id", c.PostID, "error", err)
+		return post
+	}
+	if fetched.URL != "" {
+		post.URL = fetched.URL
+	}
+	post.Text = fetched.Text
+	return post
+}
+
+// metaCommentSubject names a conversation about comments after the start of the post's text.
+func metaCommentSubject(post metaChannel.Post) string {
+	text := strings.Join(strings.Fields(post.Text), " ")
+	if r := []rune(text); len(r) > 120 {
+		text = strings.TrimSpace(string(r[:120])) + "…"
+	}
+	return text
+}
+
+// isMetaCommentConversation reports whether a conversation is about comments on a post.
+func isMetaCommentConversation(meta json.RawMessage) bool {
+	var v struct {
+		Comment json.RawMessage `json:"meta_comment"`
+	}
+	return len(meta) > 0 && json.Unmarshal(meta, &v) == nil && len(v.Comment) > 0 && string(v.Comment) != "null"
 }
 
 // storeMetaMessage stores a message with its attachments and runs the incoming message hooks.
@@ -489,7 +643,10 @@ func subscribeMetaPage(app *App, inboxID int) {
 	}
 	ctx, cancel := context.WithTimeout(app.ctx, 30*time.Second)
 	defer cancel()
-	if err := newMetaClient().Subscribe(ctx, cfg.AccessToken, cfg.PageID); err != nil {
+	// Comments on Facebook posts come from the page's feed; Instagram comments from the
+	// "comments" field the admin turns on in the app's Instagram webhooks.
+	feed := rec.Channel == metaChannel.ChannelMessenger && cfg.CommentsEnabled
+	if err := newMetaClient().Subscribe(ctx, cfg.AccessToken, cfg.PageID, feed); err != nil {
 		app.lo.Error("could not subscribe the app to the page's messages; check the token's pages_messaging permission", "inbox_id", inboxID, "channel", rec.Channel, "error", err)
 		return
 	}

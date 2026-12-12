@@ -175,10 +175,72 @@ func (c *Client) Page(ctx context.Context, token, pageID string) (Page, error) {
 	return p, err
 }
 
-// Subscribe subscribes the app to the page's messaging events.
-func (c *Client) Subscribe(ctx context.Context, token, pageID string) error {
-	q := url.Values{"subscribed_fields": {"messages,messaging_postbacks"}}
+// Subscribe subscribes the app to the page's messaging events and, with feed, to the comments
+// on its posts.
+func (c *Client) Subscribe(ctx context.Context, token, pageID string, feed bool) error {
+	fields := "messages,messaging_postbacks"
+	if feed {
+		fields += ",feed"
+	}
+	q := url.Values{"subscribed_fields": {fields}}
 	return c.call(ctx, http.MethodPost, url.PathEscape(pageID)+"/subscribed_apps", token, q, nil, "", nil)
+}
+
+// ReplyToComment publishes a reply under a comment: /comments on Facebook, /replies on
+// Instagram. It returns the new comment's id.
+func (c *Client) ReplyToComment(ctx context.Context, channel, token, commentID, text string) (string, error) {
+	edge := "comments"
+	if channel == ChannelInstagram {
+		edge = "replies"
+	}
+	body, err := json.Marshal(map[string]string{"message": text})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		ID string `json:"id"`
+	}
+	err = c.call(ctx, http.MethodPost, url.PathEscape(commentID)+"/"+edge, token, nil, bytes.NewReader(body), "application/json", &res)
+	return res.ID, err
+}
+
+// PrivateReply sends a private message to the author of a comment. Meta allows one per comment,
+// within 7 days of it. It returns the author's id in the page's conversations (page-scoped on
+// Messenger), which their answers will come from.
+func (c *Client) PrivateReply(ctx context.Context, token, pageID, commentID, text string) (string, error) {
+	body, err := json.Marshal(map[string]any{"recipient": map[string]string{"comment_id": commentID}, "message": map[string]string{"text": text}})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		RecipientID string `json:"recipient_id"`
+	}
+	err = c.call(ctx, http.MethodPost, url.PathEscape(pageID)+"/messages", token, nil, bytes.NewReader(body), "application/json", &res)
+	return res.RecipientID, err
+}
+
+// Post is what a conversation about comments shows of the post commented on.
+type Post struct {
+	URL  string
+	Text string
+}
+
+// Post fetches the link and text of a Facebook post or an Instagram media.
+func (c *Client) Post(ctx context.Context, channel, token, postID string) (Post, error) {
+	fields := "permalink_url,message"
+	if channel == ChannelInstagram {
+		fields = "permalink,caption"
+	}
+	var res struct {
+		PermalinkURL string `json:"permalink_url"`
+		Permalink    string `json:"permalink"`
+		Message      string `json:"message"`
+		Caption      string `json:"caption"`
+	}
+	if err := c.call(ctx, http.MethodGet, url.PathEscape(postID), token, url.Values{"fields": {fields}}, nil, "", &res); err != nil {
+		return Post{}, err
+	}
+	return Post{URL: res.PermalinkURL + res.Permalink, Text: res.Message + res.Caption}, nil
 }
 
 // Profile is what Meta shares about the person writing to the page.

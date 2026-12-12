@@ -1274,11 +1274,13 @@ RETURNING contact_id, inbox_id;
 SELECT MAX(last_inbound_at) FROM conversations WHERE contact_id = $1 AND inbox_id = $2;
 
 -- name: get-latest-open-conversation-by-contact-inbox
+-- Conversations about comments on a post have their own lookup (get-comment-conversation).
 SELECT id, uuid
 FROM conversations
 WHERE contact_id = $1
   AND inbox_id = $2
   AND status_id IN (SELECT id FROM conversation_statuses WHERE category != 'resolved')
+  AND NOT (meta ? 'meta_comment')
 ORDER BY last_interaction_at DESC NULLS LAST, created_at DESC
 LIMIT 1;
 
@@ -1290,7 +1292,31 @@ WHERE contact_id = $1
   AND status_id IN (SELECT id FROM conversation_statuses WHERE category = 'resolved')
   AND last_resolved_at IS NOT NULL
   AND last_resolved_at >= NOW() - make_interval(hours => $3)
+  AND NOT (meta ? 'meta_comment')
 ORDER BY last_resolved_at DESC
+LIMIT 1;
+
+-- name: get-comment-conversation
+-- The conversation about a person's comments on one post, whatever its status: a new comment
+-- reopens it.
+SELECT id, uuid
+FROM conversations
+WHERE contact_id = $1
+  AND inbox_id = $2
+  AND meta->'meta_comment'->>'post_id' = $3
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: get-comment-reply-target
+-- In a conversation about comments, the author's latest comment: replies go under it.
+SELECT m.meta->>'meta_comment_id' AS comment_id, COALESCE(m.meta->>'meta_reply_to', m.meta->>'meta_comment_id') AS reply_to
+FROM conversation_messages m
+JOIN conversations c ON c.id = m.conversation_id
+WHERE m.conversation_id = $1
+  AND c.meta ? 'meta_comment'
+  AND m.type = 'incoming'
+  AND m.meta ? 'meta_comment_id'
+ORDER BY m.id DESC
 LIMIT 1;
 
 -- name: clear-message-handoff-form-pending

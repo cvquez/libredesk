@@ -127,6 +127,7 @@ type queries struct {
 	GetChannelIdentitiesByContact    *sqlx.Stmt `query:"get-channel-identities-by-contact"`
 	GetChannelIdentity               *sqlx.Stmt `query:"get-channel-identity"`
 	GetChannelIdentityWithPrefix     *sqlx.Stmt `query:"get-channel-identity-with-prefix"`
+	GetChannelIdentityWithoutPrefix  *sqlx.Stmt `query:"get-channel-identity-without-prefix"`
 	InsertChannelIdentity            *sqlx.Stmt `query:"insert-channel-identity"`
 	UpdateChannelIdentity            *sqlx.Stmt `query:"update-channel-identity"`
 	UpsertContactWithChannelIdentity *sqlx.Stmt `query:"upsert-contact-with-channel-identity"`

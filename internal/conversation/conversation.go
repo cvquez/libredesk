@@ -204,6 +204,7 @@ type userStore interface {
 	ResolveContact(user *umodels.User, policy umodels.ContactPolicy) error
 	UpgradeVisitorToContact(visitorID int) error
 	GetChannelIdentity(contactID int, channel string) (string, error)
+	GetChannelIdentityWithoutPrefix(contactID int, channel, prefix string) (string, error)
 	GetChannelIdentityWithPrefix(contactID int, channel, prefix string) (string, error)
 	LinkChannelIdentity(contactID int, channel, identifier string) (int, error)
 }
@@ -446,6 +447,8 @@ type queries struct {
 	GetContactWindowInboundAt          *sqlx.Stmt `query:"get-contact-window-inbound-at"`
 	GetLatestOpenConversationByContact *sqlx.Stmt `query:"get-latest-open-conversation-by-contact-inbox"`
 	GetReopenableConversationByContact *sqlx.Stmt `query:"get-latest-reopenable-conversation-by-contact-inbox"`
+	GetCommentConversation             *sqlx.Stmt `query:"get-comment-conversation"`
+	GetCommentReplyTarget              *sqlx.Stmt `query:"get-comment-reply-target"`
 	DeleteMessage                      *sqlx.Stmt `query:"delete-message"`
 	DeletePrivateMessage               *sqlx.Stmt `query:"delete-private-message"`
 

@@ -103,6 +103,20 @@
           />
         </FormItem>
       </FormField>
+      <FormField v-slot="{ componentField, handleChange }" name="config.comments_enabled">
+        <FormItem>
+          <SwitchField
+            :title="$t('admin.inbox.meta.comments')"
+            :description="
+              channel === 'instagram'
+                ? $t('admin.inbox.meta.comments.instagram.description')
+                : $t('admin.inbox.meta.comments.facebook.description')
+            "
+            :checked="componentField.modelValue"
+            @update:checked="handleChange"
+          />
+        </FormItem>
+      </FormField>
     </div>
 
     <div class="box p-4 space-y-4">
@@ -112,6 +126,13 @@
         <p class="ui-description flex items-start gap-1.5">
           <Lightbulb class="size-4 mt-0.5 shrink-0" />
           <span>{{ $t('admin.inbox.meta.webhook.description') }}</span>
+        </p>
+        <p v-if="form.values.config?.comments_enabled" class="ui-description">
+          {{
+            channel === 'instagram'
+              ? $t('admin.inbox.meta.webhook.comments.instagram')
+              : $t('admin.inbox.meta.webhook.comments.facebook')
+          }}
         </p>
         <div class="max-w-xl space-y-2">
           <Label>{{ $t('globals.terms.callbackURL') }}</Label>
@@ -192,7 +213,8 @@ const schema = z.object({
     page_id: z.string().trim().regex(/^\d+$/, t('validation.invalidValue')),
     access_token: z.string().trim().min(1, required),
     app_secret: z.string().trim().min(1, required),
-    human_agent_tag: z.boolean().optional()
+    human_agent_tag: z.boolean().optional(),
+    comments_enabled: z.boolean().optional()
   })
 })
 
@@ -203,7 +225,13 @@ const form = useForm({
     enabled: true,
     prompt_tags_on_reply: false,
     reopen_window_hours: 48,
-    config: { page_id: '', access_token: '', app_secret: '', human_agent_tag: false }
+    config: {
+      page_id: '',
+      access_token: '',
+      app_secret: '',
+      human_agent_tag: false,
+      comments_enabled: false
+    }
   }
 })
 
@@ -223,7 +251,8 @@ watch(
           page_id: newValues.config?.page_id || '',
           access_token: newValues.config?.access_token || '',
           app_secret: newValues.config?.app_secret || '',
-          human_agent_tag: !!newValues.config?.human_agent_tag
+          human_agent_tag: !!newValues.config?.human_agent_tag,
+          comments_enabled: !!newValues.config?.comments_enabled
         }
       },
       false

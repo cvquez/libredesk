@@ -828,3 +828,43 @@ Los chats que llevan un tiempo sin actividad se resuelven solos, para que la ban
   - El chat con la última respuesta del agente hace 2 horas se resuelve en menos de un minuto, sin agente, con la etiqueta, la nota de "System" y sin encuesta. El chat con la pregunta del cliente sin responder y el que tiene `vip` siguen abiertos.
   - Con ventana de reapertura de 24 horas, el cliente escribe de nuevo y el chat se reabre sin agente. Sin ventana, empieza un chat nuevo.
   - Con la encuesta activada en el ajuste, el chat resuelto recibe la encuesta.
+
+## Comentarios de Facebook e Instagram
+
+Los buzones de Messenger e Instagram pueden recibir también los comentarios en las publicaciones de la página o de la cuenta, y contestarlos desde Libredesk en público o en privado. Se activa en el buzón con **Recibir comentarios** (desactivado por defecto).
+
+- **Conversaciones:** una por persona y publicación. El asunto es el principio del texto de la publicación, y la caja de respuesta enlaza a la publicación. Los comentarios siguientes de la misma persona en esa publicación entran en la misma conversación y la reabren si estaba resuelta. Comentar en otra publicación abre otra conversación.
+- **Qué se ignora:**
+  - comentarios editados o borrados, reacciones y publicaciones nuevas;
+  - los comentarios de la propia página o cuenta;
+  - los comentarios que Meta envía sin autor (pasa si la app no tiene permiso para leerlo; queda un aviso en el log).
+  - Una foto adjunta al comentario se guarda como imagen. Cada comentario se guarda una sola vez aunque Meta lo reenvíe.
+- **Contacto:** el autor se identifica por su ID en los comentarios, que es distinto de su ID en los mensajes privados. Se guarda aparte (`comment:<id>`), de modo que sus mensajes privados no caen en la conversación de comentarios ni al revés.
+- **Responder en público** (por defecto): la respuesta se publica en el hilo del último comentario de la persona. Facebook solo anida un nivel, así que una respuesta a una respuesta va bajo el comentario original. Usa `POST /{comentario}/comments` en Facebook y `POST /{comentario}/replies` en Instagram.
+- **Responder en privado:** con el selector **Privado** de la caja de respuesta (o `meta_private_reply: true` en la API), la respuesta llega como mensaje privado al autor del último comentario. Meta permite uno por comentario y dentro de 7 días. Meta devuelve el ID de esa persona en los mensajes privados, y se vincula al mismo contacto: si contesta por privado, su mensaje abre una conversación privada aparte, pero en el mismo contacto. En la conversación, la respuesta privada lleva un icono.
+- **Límites:** solo texto, sin archivos. Hasta 8000 caracteres en un comentario de Facebook, 2200 en Instagram, y 2000/1000 en la respuesta privada. La caja de respuesta y la API rechazan lo que Meta rechazaría, con el motivo. La API también rechaza una respuesta privada en una conversación que no es de comentarios.
+- **Configuración en Meta:**
+  - *Facebook:* permisos `pages_read_engagement`, `pages_read_user_content` y `pages_manage_engagement`. Al guardar el buzón, la página se suscribe también al campo `feed`, y en los webhooks de la app hay que suscribirse a `feed`.
+  - *Instagram:* permiso `instagram_manage_comments` y el campo `comments` activado en los webhooks de Instagram de la app.
+  - La respuesta privada usa el permiso de mensajes que el buzón ya tiene.
+  - El formulario del buzón lo recuerda al activar la opción.
+- Sin migración: la publicación se guarda en `conversations.meta.meta_comment` y el comentario en el `meta` de cada mensaje.
+
+### Verificación
+
+- Tests:
+  - lectura de los eventos `feed` y `comments`: comentario, respuesta, edición, reacción, publicación, canal equivocado;
+  - envío de respuestas públicas y privadas a las rutas correctas, vinculación del ID devuelto, rechazo de archivos y de textos demasiado largos;
+  - webhook completo en Facebook e Instagram:
+    - conversación por publicación y reenvíos sin duplicar;
+    - comentarios de la página ignorados;
+    - buzón con comentarios desactivados;
+    - destino de la respuesta;
+    - un mensaje privado posterior va a su propia conversación y en el mismo contacto;
+  - elección de destinatario y utilidades de la caja de respuesta.
+- Prueba real con la base E2E y un servidor falso de la Graph API:
+  - Activar **Recibir comentarios** en el formulario suscribe la página con `feed`.
+  - Dos comentarios de la misma persona (uno reenviado dos veces) y uno de la página dan una conversación con dos mensajes, con el nombre de la autora, el asunto y el enlace de la publicación.
+  - Desde la caja de respuesta, la respuesta pública va a `/{comentario}/comments` bajo el comentario original. La privada va a `/{página}/messages` con `comment_id` del último comentario, y vincula el ID devuelto al contacto. Su mensaje privado posterior abre otra conversación del mismo contacto.
+  - La API rechaza archivos (400) y la respuesta privada fuera de una conversación de comentarios (400), con el mensaje en español.
+  - En Instagram: la cuenta se llama `@usuario` y la respuesta va a `/{comentario}/replies` del primer comentario del hilo.

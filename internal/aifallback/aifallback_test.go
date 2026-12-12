@@ -241,7 +241,7 @@ func TestSaveValidates(t *testing.T) {
 	f := newFixture(t, "ai_fallback_save")
 	base := Config{Enabled: true, AssistantID: f.assistantID, AfterMinutes: 10, ActiveWhen: WhenAlways, Scope: ScopeUnassigned}
 	for name, mutate := range map[string]func(*Config){
-		"too few minutes":   func(c *Config) { c.AfterMinutes = 0 },
+		"too few minutes":   func(c *Config) { c.AfterMinutes = -1 },
 		"too many minutes":  func(c *Config) { c.AfterMinutes = 1441 },
 		"unknown when":      func(c *Config) { c.ActiveWhen = "sometimes" },
 		"unknown scope":     func(c *Config) { c.Scope = "all" },
@@ -291,5 +291,74 @@ func TestGetDefault(t *testing.T) {
 	got, err := f.m.Get(f.inboxID)
 	if err != nil || got != (Config{InboxID: f.inboxID, AfterMinutes: 10, ActiveWhen: WhenAlways, Scope: ScopeUnassigned}) {
 		t.Fatalf("got = %+v err=%v", got, err)
+	}
+}
+
+func TestHandOverAtOnce(t *testing.T) {
+	f := newFixture(t, "ai_fallback_at_once")
+	saved, err := f.m.Save(f.inboxID, Config{Enabled: true, AssistantID: f.assistantID, AfterMinutes: 0, ActiveWhen: WhenAlways, Scope: ScopeUnassigned})
+	if err != nil || saved.AfterMinutes != 0 {
+		t.Fatalf("saving 0 minutes: %+v %v", saved, err)
+	}
+	id := func(uuid string) int {
+		var id int
+		if err := f.db.Get(&id, `SELECT id FROM conversations WHERE uuid = $1`, uuid); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	// The customer just wrote: the assistant takes the conversation without waiting for the
+	// periodic check, and only that one.
+	first, other := f.conversation(t, 0), f.conversation(t, 0)
+	f.m.HandOverConversation(id(first))
+	if f.assigner.assigned[first] != f.botUserID || len(f.assigner.assigned) != 1 {
+		t.Fatalf("assigned = %v, want only the conversation that just got a message", f.assigner.assigned)
+	}
+	// Once: after the assistant passes it to an agent, a new message does not bring it back.
+	f.db.MustExec(`UPDATE conversations SET assigned_user_id = NULL WHERE uuid = $1`, first)
+	delete(f.assigner.assigned, first)
+	f.m.HandOverConversation(id(first))
+	if len(f.assigner.assigned) != 0 {
+		t.Fatalf("handed over again: %v", f.assigner.assigned)
+	}
+
+	// The periodic check takes the ones it missed.
+	if n := f.handOver(t); n != 1 || f.assigner.assigned[other] != f.botUserID {
+		t.Fatalf("periodic check handed %d: %v", n, f.assigner.assigned)
+	}
+
+	// A conversation nobody is waiting on, or one an agent holds, is left alone.
+	answered := f.conversation(t, 0)
+	f.db.MustExec(`UPDATE conversations SET waiting_since = NULL WHERE uuid = $1`, answered)
+	held := f.conversation(t, 0)
+	f.db.MustExec(`UPDATE conversations SET assigned_user_id = $1 WHERE uuid = $2`, f.agentID, held)
+	f.m.HandOverConversation(id(answered))
+	f.m.HandOverConversation(id(held))
+	if _, ok := f.assigner.assigned[answered]; ok {
+		t.Fatal("a conversation nobody waits on was handed over")
+	}
+	if _, ok := f.assigner.assigned[held]; ok {
+		t.Fatal("an agent's conversation was handed over")
+	}
+
+	// The condition still applies: with an agent online, "no agents online" keeps the bot out.
+	if _, err := f.m.Save(f.inboxID, Config{Enabled: true, AssistantID: f.assistantID, AfterMinutes: 0, ActiveWhen: WhenNoAgentsOnline, Scope: ScopeUnassigned}); err != nil {
+		t.Fatal(err)
+	}
+	f.db.MustExec(`UPDATE users SET availability_status = 'online' WHERE id = $1`, f.agentID)
+	online := f.conversation(t, 0)
+	f.m.HandOverConversation(id(online))
+	if _, ok := f.assigner.assigned[online]; ok {
+		t.Fatal("handed over while an agent was online")
+	}
+
+	// With a wait, a conversation that just got a message is not due yet.
+	f.db.MustExec(`UPDATE users SET availability_status = 'offline' WHERE id = $1`, f.agentID)
+	f.enable(t, Config{AfterMinutes: 10})
+	fresh := f.conversation(t, 0)
+	f.m.HandOverConversation(id(fresh))
+	if _, ok := f.assigner.assigned[fresh]; ok {
+		t.Fatal("handed over before the wait ran out")
 	}
 }

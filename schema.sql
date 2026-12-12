@@ -951,6 +951,7 @@ CREATE TABLE ai_assistants (
 
 DROP TABLE IF EXISTS inbox_ai_fallbacks CASCADE;
 -- Hands a conversation nobody answers within after_minutes to an AI assistant, once per conversation.
+-- With after_minutes 0 the assistant takes every new conversation at once, before an agent.
 CREATE TABLE inbox_ai_fallbacks (
 	inbox_id INT PRIMARY KEY REFERENCES inboxes(id) ON DELETE CASCADE ON UPDATE CASCADE,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -962,7 +963,7 @@ CREATE TABLE inbox_ai_fallbacks (
 	after_minutes INT NOT NULL DEFAULT 10,
 	active_when TEXT NOT NULL DEFAULT 'always',
 	scope TEXT NOT NULL DEFAULT 'unassigned',
-	CONSTRAINT constraint_inbox_ai_fallbacks_on_after_minutes CHECK (after_minutes BETWEEN 1 AND 1440),
+	CONSTRAINT constraint_inbox_ai_fallbacks_on_after_minutes CHECK (after_minutes BETWEEN 0 AND 1440),
 	CONSTRAINT constraint_inbox_ai_fallbacks_on_active_when CHECK (active_when IN ('always', 'outside_business_hours', 'no_agents_online')),
 	CONSTRAINT constraint_inbox_ai_fallbacks_on_scope CHECK (scope IN ('unassigned', 'unanswered'))
 );

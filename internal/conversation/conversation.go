@@ -130,6 +130,7 @@ type Manager struct {
 	subjectRefFormat           string
 	aiAgent                    AIAgentEngine
 	incomingHooks              []func(models.Message)
+	waitingHooks               []func(conversationID int)
 	sendMaxRetries             int
 	sendRetryBackoff           time.Duration
 }
@@ -152,6 +153,12 @@ type AIAgentEngine interface {
 // automations. Hooks are added at startup, before any message is processed.
 func (c *Manager) AddIncomingMessageHook(fn func(models.Message)) {
 	c.incomingHooks = append(c.incomingHooks, fn)
+}
+
+// AddCustomerWaitingHook registers fn to run each time a customer's message leaves them waiting
+// for a reply, after the waiting clock starts. Hooks are added at startup.
+func (c *Manager) AddCustomerWaitingHook(fn func(conversationID int)) {
+	c.waitingHooks = append(c.waitingHooks, fn)
 }
 
 // SetAIAgent wires the AI agent engine after construction to avoid an import cycle.

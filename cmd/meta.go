@@ -329,7 +329,21 @@ func processMetaEvent(ctx context.Context, app *App, rec imodels.Inbox, cfg meta
 	if err := storeMetaMessage(app, msg, isNew); err != nil {
 		return fmt.Errorf("processing %s message: %w", channel, err)
 	}
+	// The customer's message opens Meta's reply window, which the reply box counts down. The
+	// message is stored either way, so a failure here is only logged.
+	_ = app.conversation.UpdateConversationLastInboundAt(convID, metaEventTime(ev.Timestamp, time.Now()))
 	return nil
+}
+
+// metaEventTime is when Meta says an event happened, in milliseconds, never later than now.
+func metaEventTime(ms int64, now time.Time) time.Time {
+	if ms <= 0 {
+		return now
+	}
+	if at := time.UnixMilli(ms); at.Before(now) {
+		return at
+	}
+	return now
 }
 
 // processMetaComment stores a new comment on a post of the page or the Instagram account in the

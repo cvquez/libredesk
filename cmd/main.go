@@ -435,6 +435,9 @@ func main() {
 	helpCenterCacheOpts.Logger = log.New(helpCenterCacheLogWriter{lo: app.lo}, "", 0)
 
 	conversation.AddIncomingMessageHook(makeConsentKeywordHook(app))
+	// With a wait of 0 minutes the AI assistant answers a waiting customer at once instead of at
+	// the next periodic check.
+	conversation.AddCustomerWaitingHook(func(conversationID int) { go aiFallback.HandOverConversation(conversationID) })
 	waClient.SetAuthErrorHook(makeWhatsAppAuthErrorHook(app))
 	conversation.SetTypingHook(newWhatsAppTypingNotifier(app).Typing)
 	if err := ensureWhatsAppIngester(app); err != nil {

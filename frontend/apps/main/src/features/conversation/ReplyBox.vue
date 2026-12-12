@@ -77,6 +77,12 @@
         @escapeKeyDown="isEditorFullscreen = false"
         :hide-close-button="true"
       >
+        <ReplyWindowNotice
+          v-if="isEditorFullscreen && messageType === 'reply'"
+          :conversation="conversationStore.current"
+          :inbox="currentInbox"
+          :hide-closed="conversationStore.current?.inbox_channel === WHATSAPP_CHANNEL"
+        />
         <MetaCommentReplyBar
           v-if="isEditorFullscreen && commentPost && messageType === 'reply'"
           :post="commentPost"
@@ -151,6 +157,12 @@
       :class="{ '!bg-private': messageType === 'private_note', 'ai-generating': isGenerating }"
       v-if="!isCollapsed && !isEditorFullscreen"
     >
+      <ReplyWindowNotice
+        v-if="messageType === 'reply'"
+        :conversation="conversationStore.current"
+        :inbox="currentInbox"
+        :hide-closed="conversationStore.current?.inbox_channel === WHATSAPP_CHANNEL"
+      />
       <MetaCommentReplyBar
         v-if="commentPost && messageType === 'reply'"
         :post="commentPost"
@@ -234,6 +246,7 @@ import { useFileUpload } from '@main/composables/useFileUpload'
 import { hasInlineImage, hasPendingInlineUpload } from '@main/composables/useInlineImageUpload'
 import ReplyBoxContent from '@/features/conversation/ReplyBoxContent.vue'
 import MetaCommentReplyBar from '@/features/conversation/MetaCommentReplyBar.vue'
+import ReplyWindowNotice from '@/features/conversation/ReplyWindowNotice.vue'
 import { metaCommentPost, metaCommentReplyProblem } from '@main/features/conversation/metaComment.js'
 import { UserTypeAgent } from '@/constants/user'
 import { permissions as perms } from '@main/constants/permissions.js'
@@ -331,6 +344,9 @@ watch(currentConversationUUID, () => resetReplyExtras())
 // A conversation about comments on a post answers in public by default; the agent can switch to a
 // private message to the author of the latest comment.
 const commentPost = computed(() => metaCommentPost(conversationStore.current))
+const currentInbox = computed(() =>
+  inboxStore.inboxes.find((i) => i.id === conversationStore.current?.inbox_id)
+)
 const commentReplyPrivately = ref(false)
 watch(currentConversationUUID, () => (commentReplyPrivately.value = false))
 watch(

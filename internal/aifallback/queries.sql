@@ -24,7 +24,7 @@ WHERE a.id = $1;
 -- name: get-candidates
 -- Open conversations whose customer has waited longer than the inbox allows, nobody has replied and
 -- the assistant has not stepped in yet. With scope 'unanswered' a conversation an agent holds but
--- has not answered also counts.
+-- has not answered also counts. $2 limits it to one conversation (0 for all).
 SELECT c.id, c.uuid, c.assigned_user_id, c.assigned_team_id, f.active_when, a.user_id AS assistant_user_id,
     f.after_minutes, t.business_hours_id AS team_business_hours_id, COALESCE(t.timezone, '') AS team_timezone
 FROM inbox_ai_fallbacks f
@@ -36,6 +36,7 @@ JOIN conversation_statuses s ON s.id = c.status_id AND s.category = 'open'
 LEFT JOIN users assignee ON assignee.id = c.assigned_user_id
 LEFT JOIN teams t ON t.id = c.assigned_team_id
 WHERE f.enabled
+  AND ($2::BIGINT = 0 OR c.id = $2)
   AND c.ai_fallback_at IS NULL
   AND c.waiting_since IS NOT NULL
   AND c.waiting_since <= NOW() - make_interval(mins => f.after_minutes)

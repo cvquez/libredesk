@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	cmodels "github.com/abhinavxd/libredesk/internal/conversation/models"
 	metaChannel "github.com/abhinavxd/libredesk/internal/inbox/channel/meta"
@@ -142,6 +143,20 @@ func TestMetaFacebookComments(t *testing.T) {
 	if dm.SenderID != contactID || isMetaCommentConversation(dm.Meta) {
 		t.Fatalf("private message: sender %d (want %d), conversation meta %s", dm.SenderID, contactID, dm.Meta)
 	}
+
+	// The private message opens the reply window; comments do not.
+	var windows []struct {
+		Comment bool `db:"comment"`
+		Set     bool `db:"set"`
+	}
+	if err := db.Select(&windows, `SELECT meta ? 'meta_comment' AS comment, last_inbound_at IS NOT NULL AS set FROM conversations WHERE inbox_id = $1`, inb.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range windows {
+		if w.Set == w.Comment {
+			t.Fatalf("reply windows = %+v, want one on the private conversation only", windows)
+		}
+	}
 	identity, err := app.user.GetChannelIdentityWithoutPrefix(contactID, metaChannel.ChannelMessenger, metaChannel.CommentIdentityPrefix)
 	if err != nil || identity != "psid-u1" {
 		t.Fatalf("messages to the contact go to %q (%v), want the page-scoped id", identity, err)
@@ -181,5 +196,18 @@ func TestMetaInstagramComments(t *testing.T) {
 	commentID, replyTo, ok, err := app.conversation.CommentReplyTarget(convs[0])
 	if err != nil || !ok || commentID != "c2" || replyTo != "c1" {
 		t.Fatalf("reply target = %q %q %v %v", commentID, replyTo, ok, err)
+	}
+}
+
+func TestMetaEventTime(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	if got := metaEventTime(now.Add(-time.Hour).UnixMilli(), now); !got.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("past event: %v", got)
+	}
+	if got := metaEventTime(now.Add(time.Hour).UnixMilli(), now); !got.Equal(now) {
+		t.Fatalf("an event in the future must not stretch the window: %v", got)
+	}
+	if got := metaEventTime(0, now); !got.Equal(now) {
+		t.Fatalf("no timestamp: %v", got)
 	}
 }

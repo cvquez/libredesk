@@ -1859,6 +1859,11 @@ func (m *Manager) ProcessIncomingMessageHooks(message models.Message, isNewConve
 
 	// Start waiting since clock, cleared when agent replies.
 	m.StartConversationWaitingSince(conversationUUID, time.Now())
+	if message.ConversationID > 0 {
+		for _, hook := range m.waitingHooks {
+			hook(message.ConversationID)
+		}
+	}
 
 	// Handle new conversation events.
 	if isNewConversation {

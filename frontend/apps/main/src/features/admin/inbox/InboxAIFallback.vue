@@ -32,6 +32,22 @@
         </div>
 
         <div class="space-y-1.5">
+          <Label :for="ids.timing">{{ $t('admin.inbox.aiFallback.timing') }}</Label>
+          <Select v-model="timing">
+            <SelectTrigger :id="ids.timing" data-testid="ai-fallback-timing">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="immediate">{{ $t('admin.inbox.aiFallback.timing.immediate') }}</SelectItem>
+              <SelectItem value="after_wait">{{ $t('admin.inbox.aiFallback.timing.afterWait') }}</SelectItem>
+            </SelectContent>
+          </Select>
+          <p v-if="timing === 'immediate'" class="text-xs text-muted-foreground" data-testid="ai-fallback-immediate-help">
+            {{ $t('admin.inbox.aiFallback.timing.immediateHelp') }}
+          </p>
+        </div>
+
+        <div v-if="timing === 'after_wait'" class="space-y-1.5">
           <Label :for="ids.minutes">{{ $t('admin.inbox.aiFallback.afterMinutes') }}</Label>
           <Input
             :id="ids.minutes"
@@ -82,7 +98,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, useId } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@shared-ui/components/ui/button'
 import { Input } from '@shared-ui/components/ui/input'
@@ -110,6 +126,7 @@ const uid = useId()
 const ids = {
   enabled: `${uid}-enabled`,
   assistant: `${uid}-assistant`,
+  timing: `${uid}-timing`,
   minutes: `${uid}-minutes`,
   when: `${uid}-when`,
   scope: `${uid}-scope`
@@ -144,6 +161,16 @@ const assistantID = computed({
   }
 })
 
+// 0 minutes means the assistant answers first, as soon as the customer writes. The choice is kept
+// apart from the minutes, so clearing the field to type a new number does not switch it.
+const DEFAULT_WAIT = 10
+const timing = ref('after_wait')
+watch(timing, (value) => {
+  if (value === 'after_wait' && !(Number(config.value.after_minutes) > 0)) {
+    config.value.after_minutes = DEFAULT_WAIT
+  }
+})
+
 const whenHelp = computed(
   () =>
     ({
@@ -158,6 +185,11 @@ const toastError = (error) =>
     description: handleHTTPError(error).message
   })
 
+const setConfig = (value) => {
+  config.value = value
+  timing.value = Number(value.after_minutes) === 0 ? 'immediate' : 'after_wait'
+}
+
 const load = async () => {
   loading.value = true
   try {
@@ -165,7 +197,7 @@ const load = async () => {
       api.getInboxAIFallback(props.inboxId),
       api.getAIAssistantsCompact()
     ])
-    config.value = settings.data.data
+    setConfig(settings.data.data)
     assistants.value = list.data.data || []
   } catch (error) {
     toastError(error)
@@ -176,13 +208,21 @@ const load = async () => {
 
 const save = async () => {
   if (saving.value) return
+  const minutes = timing.value === 'immediate' ? 0 : Number(config.value.after_minutes)
+  if (timing.value === 'after_wait' && !(Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440)) {
+    emitter.emit(EMITTER_EVENTS.SHOW_TOAST, {
+      variant: 'destructive',
+      description: t('admin.inbox.aiFallback.invalidMinutes', { min: 1, max: 1440 })
+    })
+    return
+  }
   saving.value = true
   try {
     const { data } = await api.updateInboxAIFallback(props.inboxId, {
       ...config.value,
-      after_minutes: Number(config.value.after_minutes) || 0
+      after_minutes: minutes
     })
-    config.value = data.data
+    setConfig(data.data)
     emitter.emit(EMITTER_EVENTS.SHOW_TOAST, { description: t('globals.messages.savedSuccessfully') })
   } catch (error) {
     toastError(error)

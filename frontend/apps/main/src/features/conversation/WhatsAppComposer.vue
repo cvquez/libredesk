@@ -12,13 +12,6 @@
         {{ $t('globals.messages.sendTemplate') }}
       </Button>
     </div>
-    <div
-      v-else-if="messageType !== 'private_note' && windowClosingSoon"
-      class="mx-2 mt-2 box px-3 py-2 flex items-center gap-2 text-sm border-border"
-    >
-      <Lightbulb class="size-4 text-muted-foreground shrink-0" />
-      <span>{{ $t('conversation.whatsapp.windowClosing', { time: windowExpiresIn }) }}</span>
-    </div>
 
     <ReplyBox v-model:messageType="messageType" />
 
@@ -58,7 +51,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Lightbulb, TriangleAlert } from 'lucide-vue-next'
+import { TriangleAlert } from 'lucide-vue-next'
 import { Button } from '@shared-ui/components/ui/button'
 import {
   Dialog,
@@ -77,8 +70,6 @@ import api from '@main/api'
 import { WHATSAPP_WINDOW_MS as WINDOW_MS, whatsAppWindowInboundAt } from './whatsappTemplate.js'
 import { useWhatsAppTemplatePicker } from './useWhatsAppTemplatePicker.js'
 
-const CLOSING_SOON_MS = 4 * 60 * 60 * 1000
-
 const { t } = useI18n()
 const conversationStore = useConversationStore()
 const emitter = useEmitter()
@@ -87,7 +78,7 @@ const messageType = ref('reply')
 const nowTick = ref(Date.now())
 let tickerHandle = setInterval(() => {
   nowTick.value = Date.now()
-}, 60_000)
+}, 30_000)
 onBeforeUnmount(() => {
   if (tickerHandle) {
     clearInterval(tickerHandle)
@@ -104,18 +95,6 @@ const windowRemainingMs = computed(() => {
 })
 
 const windowOpen = computed(() => windowRemainingMs.value > 0)
-
-const windowClosingSoon = computed(
-  () => windowOpen.value && windowRemainingMs.value <= CLOSING_SOON_MS
-)
-
-const windowExpiresIn = computed(() => {
-  const remainingMs = windowRemainingMs.value
-  if (remainingMs <= 0) return ''
-  const hours = Math.floor(remainingMs / (60 * 60 * 1000))
-  const minutes = Math.floor((remainingMs % (60 * 60 * 1000)) / (60 * 1000))
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
-})
 
 const {
   selectedTemplate,

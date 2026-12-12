@@ -15,7 +15,7 @@ vi.mock('@/api', () => ({
     getAIAssistantsCompact: getAssistants
   }
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key, args) => (args ? `${key}:${JSON.stringify(args)}` : key) }) }))
 vi.mock('@/composables/useEmitter', () => ({ useEmitter: () => ({ emit }) }))
 vi.mock('@shared-ui/utils/http.js', () => ({ handleHTTPError: (error) => error }))
 import InboxAIFallback from './InboxAIFallback.vue'
@@ -40,8 +40,8 @@ const stored = {
   scope: 'unassigned'
 }
 
-const mount = async (assistants = [{ id: 3, name: 'Lola' }]) => {
-  getConfig.mockResolvedValue({ data: { data: { ...stored } } })
+const mount = async (assistants = [{ id: 3, name: 'Lola' }], config = stored) => {
+  getConfig.mockResolvedValue({ data: { data: { ...config } } })
   getAssistants.mockResolvedValue({ data: { data: assistants } })
   root = document.createElement('div')
   document.body.append(root)
@@ -84,5 +84,30 @@ describe('InboxAIFallback', () => {
   it('explains that an assistant is needed', async () => {
     await mount([])
     expect(root.textContent).toContain('admin.inbox.aiFallback.noAssistants')
+  })
+
+  it('shows a setting that answers first, without minutes', async () => {
+    await mount(undefined, { ...stored, after_minutes: 0 })
+    expect(root.querySelector('[data-testid=ai-fallback-minutes]')).toBeNull()
+    expect(root.querySelector('[data-testid=ai-fallback-timing]').textContent).toContain('admin.inbox.aiFallback.timing.immediate')
+    expect(root.querySelector('[data-testid=ai-fallback-immediate-help]')).not.toBeNull()
+
+    saveConfig.mockResolvedValue({ data: { data: { ...stored, after_minutes: 0 } } })
+    root.querySelector('form').dispatchEvent(new Event('submit'))
+    await settle()
+    expect(saveConfig).toHaveBeenCalledWith(7, expect.objectContaining({ after_minutes: 0 }))
+  })
+
+  it('keeps the minutes field while it is being edited, and checks it on save', async () => {
+    await mount()
+    const minutes = root.querySelector('[data-testid=ai-fallback-minutes]')
+    minutes.value = ''
+    minutes.dispatchEvent(new Event('input'))
+    await settle()
+    expect(root.querySelector('[data-testid=ai-fallback-minutes]')).not.toBeNull()
+    root.querySelector('form').dispatchEvent(new Event('submit'))
+    await settle()
+    expect(saveConfig).not.toHaveBeenCalled()
+    expect(emit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ variant: 'destructive', description: 'admin.inbox.aiFallback.invalidMinutes:{"min":1,"max":1440}' }))
   })
 })

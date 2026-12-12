@@ -37,7 +37,9 @@ const (
 	// ScopeUnanswered also covers conversations whose agent has not answered.
 	ScopeUnanswered = "unanswered"
 
-	MinMinutes     = 1
+	// MinMinutes 0 hands every new conversation to the assistant at once: the bot answers first and
+	// passes it to an agent when it cannot help.
+	MinMinutes     = 0
 	MaxMinutes     = 1440
 	defaultMinutes = 10
 	batchSize      = 100
@@ -182,8 +184,25 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 // HandOver assigns every conversation whose wait ran out to its inbox's assistant, when the
 // inbox's condition holds, and returns how many it handed over.
 func (m *Manager) HandOver() (int, error) {
+	return m.handOver(0)
+}
+
+// HandOverConversation hands one conversation over right away if its wait already ran out, which
+// with a wait of 0 minutes is as soon as the customer writes. The periodic check still catches
+// any conversation this misses.
+func (m *Manager) HandOverConversation(conversationID int) {
+	if conversationID <= 0 {
+		return
+	}
+	if _, err := m.handOver(conversationID); err != nil {
+		m.lo.Error("error handing conversation to ai assistant", "conversation_id", conversationID, "error", err)
+	}
+}
+
+// handOver does the work for HandOver and, with a conversation id, for that conversation alone.
+func (m *Manager) handOver(conversationID int) (int, error) {
 	var candidates []candidate
-	if err := m.q.GetCandidates.Select(&candidates, batchSize); err != nil {
+	if err := m.q.GetCandidates.Select(&candidates, batchSize, conversationID); err != nil {
 		return 0, err
 	}
 	if len(candidates) == 0 {

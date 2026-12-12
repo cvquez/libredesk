@@ -765,12 +765,12 @@ Un mensaje en una conversación sin agente no avisaba a nadie, y el primer mensa
 
 ## Asistente de IA cuando nadie responde
 
-Antes, un asistente de IA solo contestaba si se le asignaba la conversación a mano o con una regla. Ahora cada buzón puede pasarle las conversaciones en las que el cliente lleva un tiempo esperando sin respuesta (Administración → Buzones → editar el buzón → "Asistente de IA si nadie responde").
+Antes, un asistente de IA solo contestaba si se le asignaba la conversación a mano o con una regla. Ahora cada buzón puede pasarle las conversaciones en las que el cliente lleva un tiempo esperando sin respuesta (Administración → Buzones → editar el buzón → "Asistente de IA").
 
 - **Opciones:**
   - asistente que se queda la conversación (tiene que estar activo);
-  - minutos de espera, de 1 a 1440, contados desde el primer mensaje del cliente sin responder (`waiting_since`);
-  - cuándo: siempre, fuera del horario de atención (el del equipo de la conversación o, si no tiene, el general) o cuando no hay agentes conectados (del equipo, si la conversación tiene equipo);
+  - cuándo responde: *siempre primero, al instante* (ver más abajo) o *si nadie responde a tiempo*, con los minutos de espera de 1 a 1440 contados desde el primer mensaje del cliente sin responder (`waiting_since`);
+  - condición: siempre, fuera del horario de atención (el del equipo de la conversación o, si no tiene, el general) o cuando no hay agentes conectados (del equipo, si la conversación tiene equipo);
   - qué conversaciones: solo las que no tienen agente, o también las asignadas a un agente que no ha contestado.
 - **Funcionamiento:** un proceso revisa cada minuto (uno solo en todo el clúster) las conversaciones abiertas que cumplen la configuración y las asigna al asistente como "Sistema". El asistente contesta al último mensaje del cliente, igual que cuando se le asigna a mano.
 - **Una vez por conversación:** la conversación queda marcada (`conversations.ai_fallback_at`). Si el asistente la devuelve a una persona, no se le vuelve a pasar. Si la asignación falla, se quita la marca y se reintenta en la siguiente revisión.
@@ -796,6 +796,49 @@ Antes, un asistente de IA solo contestaba si se le asignaba la conversación a m
   - Un cliente escribe "Hola, ¿tenéis la talla M?". A los 91 segundos aparece "Sistema asignó la conversación a Bot de pedidos" y el bot responde.
   - Las 4 conversaciones que ya esperaban antes de activarlo siguen sin asignar.
   - El cliente pide hablar con una persona y el bot la devuelve. Dos minutos después sigue sin asignar: no vuelve al bot.
+
+## Bot primero y ventana de respuesta en la caja de respuesta
+
+### El asistente de IA responde primero
+
+Antes, el asistente del buzón solo entraba tras al menos 1 minuto sin respuesta. Ahora "Cuándo responde" tiene la opción **Siempre primero, al instante**: el asistente contesta en cuanto el cliente escribe y pasa la conversación a un agente cuando no puede ayudar o el cliente pide una persona.
+
+- Se guarda como 0 minutos de espera. La migración `v2.10.0-rc.3.16` cambia el límite de la tabla a 0–1440 y la API acepta 0.
+- **No espera a la revisión de cada minuto.** Cada mensaje del cliente que lo deja esperando avisa al momento (`AddCustomerWaitingHook`) y se revisa solo esa conversación, con las mismas condiciones y la misma marca atómica. Si ese aviso se pierde (por ejemplo, un reinicio), la revisión de cada minuto la recoge.
+- Siguen aplicando la condición (siempre, fuera de horario, sin agentes conectados) y el tipo de conversaciones (sin agente, o también las de un agente que no contestó). Así se puede tener, por ejemplo, el bot primero solo fuera del horario.
+- **Una vez por conversación:** cuando el asistente la pasa a una persona, los mensajes siguientes ya no la devuelven al bot.
+- Para que ofrezca pasar con una persona, el asistente necesita la opción "Ofrecer pasar con una persona"; el formulario lo recuerda. Los bots externos (webhook) traspasan con la acción `handoff`.
+- En el formulario, "Cuándo" pasa a llamarse "Condición", para no confundirse con "Cuándo responde". Al elegir *si nadie responde a tiempo* reaparece el campo de minutos con el último valor. Un campo de minutos vacío o fuera de rango no se guarda.
+
+### Cuánto queda de la ventana de respuesta
+
+En los buzones con ventana de respuesta, la caja de respuesta muestra siempre el tiempo que queda: "Quedan 18 h 29 min para responder · ventana de 24 h, cierra el 13 dic, 13:37".
+
+- **WhatsApp:** 24 h desde el último mensaje del cliente, con la nota "después solo se podrán enviar plantillas". Cerrada, se mantiene el aviso de siempre con el botón de plantillas. Sustituye al aviso anterior, que solo aparecía en las últimas 4 horas.
+- **Messenger e Instagram:** 24 h, o 7 días si el buzón tiene "Responder hasta 7 días después" (etiqueta `HUMAN_AGENT`). Cerrada, avisa de que Meta no entregará respuestas hasta que el cliente vuelva a escribir. Las conversaciones de comentarios no muestran ventana, porque las respuestas públicas no la tienen.
+- Las dos últimas horas se muestran en color de aviso. El contador se actualiza solo, sin recargar, y redondea hacia abajo para no prometer más tiempo del que hay. No aparece en notas privadas ni en canales sin ventana (correo, chat web, Telegram, API).
+- Messenger e Instagram ahora guardan la hora del último mensaje del cliente (`last_inbound_at`), igual que WhatsApp, con la hora del evento de Meta (nunca en el futuro). La migración rellena esa hora en las conversaciones existentes a partir de su último mensaje entrante, salvo en las de comentarios.
+
+### Verificación
+
+- Tests:
+  - entrega inmediata con 0 minutos: solo la conversación avisada, una vez, la revisión periódica recoge las que falten, no toca conversaciones sin espera ni de un agente, respeta la condición "sin agentes conectados" y no se adelanta cuando hay minutos de espera;
+  - validación de minutos (0 sí, negativo no);
+  - migración repetible: límite igual a `schema.sql` y relleno solo de conversaciones privadas de Messenger e Instagram;
+  - ventana de Meta: el mensaje privado la abre y los comentarios no; la hora del evento nunca queda en el futuro;
+  - formulario: carga y guarda "al instante" sin minutos, y no oculta el campo al vaciarlo;
+  - cálculo y formato de la ventana por canal, aviso de cierre, cerrada, 7 días, sin ventana;
+  - componente del contador.
+- Prueba real con la base E2E:
+  - **Bot primero** (buzón API "Tienda online", bot externo "Bot de pedidos"):
+    - En el formulario, "Siempre primero, al instante" oculta los minutos, muestra la ayuda, se guarda como 0 y se mantiene al recargar.
+    - Un cliente escribe y el bot contesta en 0,4 s.
+    - El cliente pide una persona: el bot traspasa y la conversación queda sin asignar. Un mensaje nuevo no la devuelve al bot, que ha respondido solo dos veces al cliente.
+  - **Ventana:**
+    - WhatsApp con el último mensaje hace 5,5 h: "Quedan 18 h 29 min para responder", con la nota de plantillas.
+    - Messenger a 23 h: "Quedan 59 min", en color de aviso. A 30 h: cerrada.
+    - El mismo Messenger con 7 días: "Quedan 5 d 17 h · ventana de 7 d".
+    - Buzón API y conversación de comentarios: sin contador.
 
 ## Resolver chats automáticamente
 

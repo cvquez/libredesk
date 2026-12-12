@@ -1157,6 +1157,17 @@ func (c *Manager) UpdateConversationPriority(uuid string, priorityID int, priori
 
 // UpdateConversationStatus updates the status of a conversation.
 func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, snoozeDur string, actor umodels.User) error {
+	return c.updateConversationStatus(uuid, statusID, status, snoozeDur, actor, true)
+}
+
+// AutoResolveConversation resolves a conversation for the automatic resolution of inactive chats.
+// It goes through the same path as any other status change; sendCSAT says whether the inbox's
+// satisfaction survey, when the inbox has it on, goes out too.
+func (c *Manager) AutoResolveConversation(uuid string, actor umodels.User, sendCSAT bool) error {
+	return c.updateConversationStatus(uuid, 0, models.StatusResolved, "", actor, sendCSAT)
+}
+
+func (c *Manager) updateConversationStatus(uuid string, statusID int, status, snoozeDur string, actor umodels.User, sendCSAT bool) error {
 	// Fetch the status name if status ID is provided.
 	if statusID > 0 {
 		s, err := c.statusStore.Get(statusID)
@@ -1245,7 +1256,7 @@ func (c *Manager) UpdateConversationStatus(uuid string, statusID int, status, sn
 		// SendCSATReply is idempotent and no-ops when the contact has no email.
 		if inb, err := c.inboxStore.GetDBRecord(conversationBeforeChange.InboxID); err != nil {
 			c.lo.Error("error fetching inbox for CSAT on resolve", "conversation_uuid", uuid, "error", err)
-		} else if inb.CSATEnabled {
+		} else if inb.CSATEnabled && sendCSAT {
 			if err := c.SendCSATReply(actor.ID, conversationBeforeChange); err != nil {
 				c.lo.Error("error sending CSAT on resolve", "conversation_uuid", uuid, "error", err)
 			}

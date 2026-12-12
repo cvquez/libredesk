@@ -796,3 +796,35 @@ Antes, un asistente de IA solo contestaba si se le asignaba la conversación a m
   - Un cliente escribe "Hola, ¿tenéis la talla M?". A los 91 segundos aparece "Sistema asignó la conversación a Bot de pedidos" y el bot responde.
   - Las 4 conversaciones que ya esperaban antes de activarlo siguen sin asignar.
   - El cliente pide hablar con una persona y el bot la devuelve. Dos minutos después sigue sin asignar: no vuelve al bot.
+
+## Resolver chats automáticamente
+
+Los chats que llevan un tiempo sin actividad se resuelven solos, para que la bandeja muestre solo lo que está vivo (Administración → Conversaciones → "Resolver chats automáticamente"; permiso `automations:manage`). Antes solo se podía aproximar con una regla de automatización por tiempo, que no distingue quién escribió el último mensaje.
+
+- **Cuándo se resuelve:** tras 1 hora a 30 días sin actividad. Actividad es cualquier mensaje que ve el cliente (`last_interaction_at`); las notas internas y los cambios de estado o de asignación no cuentan.
+  - *Esperando al cliente* (por defecto): el último mensaje es de nuestro lado (agente, API, bot o respuesta automática). Un chat cuyo último mensaje es del cliente no se resuelve nunca.
+  - *Cualquier chat inactivo*: da igual quién escribió el último.
+- **Excepciones:** solo chats sin asignar (opcional) y etiquetas que lo impiden. Nunca se tocan los chats pospuestos ni los que tienen una respuesta programada pendiente.
+- **Al resolver, además:** desasignar al agente (por defecto sí; el equipo se mantiene), añadir etiquetas, quitar etiquetas, dejar una nota interna firmada por el sistema y enviar la encuesta de satisfacción (por defecto no, aunque el buzón la tenga activada).
+- **Funcionamiento:** un proceso revisa cada minuto (uno solo en todo el clúster) hasta 100 chats y vuelve a comprobar cada uno justo antes de resolverlo, por si el cliente acaba de escribir. Resuelve como "Sistema" por el mismo camino que un agente: queda en la actividad del chat y dispara las automatizaciones y webhooks de cambio de estado. Primero resuelve y después aplica nota, etiquetas y desasignación, para que un fallo a medias no se repita.
+- **Al activarlo** también se resuelven los chats que ya cumplen la condición, de 100 en 100 por minuto.
+- **Si el cliente vuelve:** en correo y chat web el chat se reabre. En WhatsApp, Telegram y API se reabre si el mensaje llega dentro de la ventana de reapertura del buzón; si no, empieza un chat nuevo (comportamiento de siempre de esos canales).
+- La migración `v2.10.0-rc.3.15` añade la tabla `conversation_auto_resolve` (una sola fila).
+
+### Verificación
+
+- Tests:
+  - valores por defecto y nada resuelto mientras está desactivado;
+  - esperando al cliente: resuelve solo tras el tiempo, nunca con pregunta del cliente sin responder, ni sin mensajes, ni pospuestos; no repite;
+  - cualquier chat inactivo, incluido el que no tiene mensajes; la opción de encuesta llega al resolver;
+  - excepciones: asignados, etiqueta excluida, respuesta programada pendiente;
+  - nota (texto escapado), etiquetas, desasignación solo si había agente;
+  - si resolver falla no se añade nada más;
+  - validación al guardar y limpieza de etiquetas repetidas o borradas;
+  - migración repetible e igual a `schema.sql`, una sola fila;
+  - formulario: carga, guardado con ids numéricos, nota sugerida, selectores de etiquetas, duración fuera de la lista, error del servidor.
+- Prueba real con la base E2E (buzón API "Tienda online", 1 hora, esperando al cliente, excluida la etiqueta `vip`, añadir `resuelto-auto`, nota, desasignar, encuesta activada en el buzón pero no en el ajuste):
+  - La API rechaza la nota sin texto y menos de una hora, con el mensaje en español.
+  - El chat con la última respuesta del agente hace 2 horas se resuelve en menos de un minuto, sin agente, con la etiqueta, la nota de "System" y sin encuesta. El chat con la pregunta del cliente sin responder y el que tiene `vip` siguen abiertos.
+  - Con ventana de reapertura de 24 horas, el cliente escribe de nuevo y el chat se reabre sin agente. Sin ventana, empieza un chat nuevo.
+  - Con la encuesta activada en el ajuste, el chat resuelto recibe la encuesta.

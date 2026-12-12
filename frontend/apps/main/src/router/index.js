@@ -695,6 +695,11 @@ const routes = [
                 meta: { titleKey: 'globals.terms.status', titleCount: 2 }
               },
               {
+                path: 'auto-resolve',
+                component: () => import('@main/views/admin/auto-resolve/AutoResolveView.vue'),
+                meta: { titleKey: 'admin.autoResolve.title' }
+              },
+              {
                 path: 'macros',
                 component: () => import('@main/views/admin/macros/Macros.vue'),
                 meta: { titleKey: 'globals.terms.macro', titleCount: 2 },

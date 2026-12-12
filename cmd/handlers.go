@@ -224,6 +224,8 @@ func initHandlers(g *fastglue.Fastglue, hub *ws.Hub) {
 	g.DELETE("/api/v1/teams/{id}", perm(handleDeleteTeam, "teams:manage"))
 
 	// Automations.
+	g.GET("/api/v1/automations/auto-resolve", perm(handleGetAutoResolve, "automations:manage"))
+	g.PUT("/api/v1/automations/auto-resolve", perm(handleUpdateAutoResolve, "automations:manage"))
 	g.GET("/api/v1/automations/rules", perm(handleGetAutomationRules, "automations:manage"))
 	g.GET("/api/v1/automations/rules/{id}", perm(handleGetAutomationRule, "automations:manage"))
 	g.POST("/api/v1/automations/rules", perm(handleCreateAutomationRule, "automations:manage"))

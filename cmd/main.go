@@ -24,6 +24,7 @@ import (
 	auth_ "github.com/abhinavxd/libredesk/internal/auth"
 	"github.com/abhinavxd/libredesk/internal/authz"
 	amodels "github.com/abhinavxd/libredesk/internal/automation/models"
+	"github.com/abhinavxd/libredesk/internal/autoresolve"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
 	"github.com/abhinavxd/libredesk/internal/csat"
@@ -138,6 +139,7 @@ type App struct {
 	ai                 *ai.Manager
 	aiAgent            *aiagent.Manager
 	aiFallback         *aifallback.Manager
+	autoResolve        *autoresolve.Manager
 	helpcenter         *helpcenter.Manager
 	search             *search.Manager
 	activityLog        *activitylog.Manager
@@ -305,6 +307,7 @@ func main() {
 		helpCenter                  = initHelpCenter(db, i18n, ai)
 		autoassigner                = initAutoAssigner(team, user, conversation)
 		aiFallback                  = initAIFallback(db, i18n, conversation, user)
+		autoResolve                 = initAutoResolve(db, i18n, conversation, user)
 		rateLimiter                 = initRateLimit(rdb, ko.String("app.server.client_ip_header"))
 	)
 
@@ -350,6 +353,7 @@ func main() {
 	}
 	node.singleton(ctx, "autoassigner", func(ctx context.Context) { autoassigner.Run(ctx, autoAssignInterval) })
 	node.singleton(ctx, "ai_fallback", func(ctx context.Context) { aiFallback.Run(ctx, aiFallbackInterval) })
+	node.singleton(ctx, "auto_resolve", func(ctx context.Context) { autoResolve.Run(ctx, autoResolveInterval) })
 	node.singleton(ctx, "unsnoozer", func(ctx context.Context) { conversation.RunUnsnoozer(ctx, unsnoozeInterval) })
 	node.singleton(ctx, "continuity", conversation.RunContinuity)
 	node.singleton(ctx, "sla", func(ctx context.Context) { sla.Run(ctx, slaEvaluationInterval) })
@@ -408,6 +412,7 @@ func main() {
 		ai:               ai,
 		aiAgent:          aiAgent,
 		aiFallback:       aiFallback,
+		autoResolve:      autoResolve,
 		helpcenter:       helpCenter,
 		importer:         initImporter(i18n),
 		webhook:          webhook,

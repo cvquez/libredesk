@@ -164,6 +164,12 @@ export const adminNavItems = [
         icon: 'CircleDot'
       },
       {
+        titleKey: 'admin.autoResolve.title',
+        href: '/admin/conversations/auto-resolve',
+        permission: 'automations:manage',
+        icon: 'CheckCheck'
+      },
+      {
         titleKey: 'globals.terms.tag',
         href: '/admin/conversations/tags',
         permission: 'tags:manage',

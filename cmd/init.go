@@ -24,6 +24,7 @@ import (
 	"github.com/abhinavxd/libredesk/internal/authz"
 	"github.com/abhinavxd/libredesk/internal/autoassigner"
 	"github.com/abhinavxd/libredesk/internal/automation"
+	"github.com/abhinavxd/libredesk/internal/autoresolve"
 	businesshours "github.com/abhinavxd/libredesk/internal/business_hours"
 	"github.com/abhinavxd/libredesk/internal/campaign"
 	"github.com/abhinavxd/libredesk/internal/colorlog"
@@ -778,6 +779,24 @@ func initAIFallback(db *sqlx.DB, i18n *i18n.I18n, conversationManager *conversat
 	})
 	if err != nil {
 		log.Fatalf("error initializing ai fallback: %v", err)
+	}
+	return m
+}
+
+// autoResolveInterval is how often inactive conversations are checked for automatic resolution.
+const autoResolveInterval = time.Minute
+
+// initAutoResolve initializes the automatic resolution of inactive conversations.
+func initAutoResolve(db *sqlx.DB, i18n *i18n.I18n, conversationManager *conversation.Manager, userManager *user.Manager) *autoresolve.Manager {
+	m, err := autoresolve.New(autoresolve.Opts{
+		DB:            db,
+		Conversations: conversationManager,
+		Users:         userManager,
+		Lo:            initLogger("auto-resolve"),
+		I18n:          i18n,
+	})
+	if err != nil {
+		log.Fatalf("error initializing auto resolve: %v", err)
 	}
 	return m
 }
